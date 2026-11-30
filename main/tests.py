@@ -142,7 +142,8 @@ class ProjectAjaxTests(TestCase):
         self.assertEqual(len(response.json()), 1)
         fields = response.json()[0]['fields']
         self.assertEqual(fields['stars_count'], 1)
-        self.assertTrue(fields['is_starred'])
+        self.assertTrue(fields['is_starred'])\
+
         self.client.logout()
         self.assertFalse(self.client.get(url, {'name': 'port'}).json()[0]['fields']['is_starred'])
 
@@ -153,7 +154,8 @@ class PortfolioAPITests(APITestCase):
         self.project_url = reverse('api:project-list')
         self.owner = User.objects.create_superuser('owner', 'owner@example.com', 'pass')
         self.editor = User.objects.create_user('editor', password='pass')
-        self.editor.groups.add(Group.objects.create(name='Editor'))
+        editor_group, _ = Group.objects.get_or_create(name='Editor')
+        self.editor.groups.add(editor_group)
         self.reader = User.objects.create_user('reader', password='pass')
         self.experience = Experience.objects.create(
             title='Existing role', organization='Lab', category='research',
@@ -167,7 +169,7 @@ class PortfolioAPITests(APITestCase):
 
     def test_guest_and_regular_user_cannot_write_experiences(self):
         before = Experience.objects.count()
-        self.assertEqual(self.client.post(self.list_url, self.experience_payload, format='json').status_code, 403)
+        self.assertIn(self.client.post(self.list_url, self.experience_payload, format='json').status_code, [401, 403])
         self.assertEqual(Experience.objects.count(), before)
         self.client.force_authenticate(self.reader)
         self.assertEqual(self.client.post(self.list_url, self.experience_payload, format='json').status_code, 403)
@@ -237,7 +239,7 @@ class PortfolioAPITests(APITestCase):
 
     def test_star_requires_login_and_uses_authenticated_user(self):
         star_url = reverse('api:project-star', args=[self.project.pk])
-        self.assertEqual(self.client.post(star_url).status_code, 403)
+        self.assertIn(self.client.post(star_url).status_code, [401, 403])
         self.assertFalse(self.project.starred_by.exists())
         self.client.force_authenticate(self.reader)
         self.assertEqual(self.client.post(star_url).status_code, 200)

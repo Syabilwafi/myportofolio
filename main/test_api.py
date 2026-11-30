@@ -1,6 +1,7 @@
 from django.contrib.auth.models import Group, User
 from django.urls import reverse
 from rest_framework import status
+from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
 
 from main.models import Project
@@ -24,6 +25,8 @@ class ProjectAPITest(APITestCase):
         self.list_url = reverse("api:project-list")
         self.detail_url = reverse("api:project-detail", args=[self.project.pk])
         self.star_url = reverse("api:project-star", args=[self.project.pk])
+        self.token_url = reverse("api:api_token_auth")
+        self.logout_url = reverse("api:api_logout")
         self.payload = {
             "name": "New project",
             "description": "A useful app",
@@ -77,7 +80,7 @@ class ProjectAPITest(APITestCase):
     def test_star_requires_login_and_toggles(self):
         self.assertEqual(
             self.client.post(self.star_url).status_code,
-            status.HTTP_403_FORBIDDEN,
+            status.HTTP_401_UNAUTHORIZED,
         )
         self.client.force_authenticate(user=self.visitor)
         self.assertTrue(self.client.post(self.star_url).data["is_starred"])
@@ -96,3 +99,50 @@ class ProjectAPITest(APITestCase):
             )
             self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
             self.assertIn(field, response.data)
+
+    def test_token_auth_flow_login_request_and_logout(self):
+        # 1. Obtain token with valid credentials
+        login_response = self.client.post(
+            self.token_url,
+            {"username": "owner", "password": "test-password"},
+            format="json",
+        )
+        self.assertEqual(login_response.status_code, status.HTTP_200_OK)
+        self.assertIn("token", login_response.data)
+        token_key = login_response.data["token"]
+
+        # 2. Authenticated request using Token header
+        auth_header = f"Token {token_key}"
+        post_response = self.client.post(
+            self.list_url,
+            self.payload,
+            format="json",
+            HTTP_AUTHORIZATION=auth_header,
+        )
+        self.assertEqual(post_response.status_code, status.HTTP_201_CREATED)
+        created_project_id = post_response.data["id"]
+
+        # 3. Logout using token
+        logout_response = self.client.post(
+            self.logout_url,
+            HTTP_AUTHORIZATION=auth_header,
+        )
+        self.assertEqual(logout_response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Token.objects.filter(key=token_key).exists())
+
+        # 4. Request with revoked token fails with 401 Unauthorized
+        revoked_response = self.client.post(
+            self.list_url,
+            {"name": "Another", "description": "Desc", "url": "https://example.com/2"},
+            format="json",
+            HTTP_AUTHORIZATION=auth_header,
+        )
+        self.assertEqual(revoked_response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_token_login_invalid_credentials(self):
+        response = self.client.post(
+            self.token_url,
+            {"username": "owner", "password": "wrong-password"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
